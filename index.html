@@ -1,0 +1,1691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Geelong CBD Parking & Loading Zone Finder (OSM)</title>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Leaflet CSS & JS via CDN -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    /* Custom scrollbar & pulsing beacon animation for highlighted Loading Zones */
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    @keyframes lzPulse {
+      0% {
+        box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.75);
+      }
+      70% {
+        box-shadow: 0 0 0 12px rgba(245, 158, 11, 0);
+      }
+      100% {
+        box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+      }
+    }
+
+    .lz-marker-pulse {
+      animation: lzPulse 2s infinite;
+    }
+
+    /* Clean Leaflet overrides */
+    .leaflet-popup-content-wrapper {
+      border-radius: 0.75rem;
+      box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.15), 0 8px 10px -6px rgba(15, 23, 42, 0.1);
+      padding: 0;
+    }
+    .leaflet-popup-content {
+      margin: 0;
+      width: 270px !important;
+    }
+    .leaflet-container {
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 h-screen flex flex-col overflow-hidden select-none sm:select-auto">
+
+  <!-- TOP NAVIGATION & PIN MANAGEMENT BAR -->
+  <header class="bg-white border-b border-slate-200 z-30 shadow-sm shrink-0">
+    <div class="px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      <!-- Brand / Title -->
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-sm shrink-0">
+          <!-- Truck / Loading Zone SVG Icon -->
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/>
+            <path d="M15 18H9"/>
+            <path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/>
+            <circle cx="17" cy="18" r="2"/>
+            <circle cx="7" cy="18" r="2"/>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="font-bold text-slate-900 text-sm sm:text-base leading-tight">Geelong CBD Parking &amp; Loading Finder</h1>
+            <span class="hidden md:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+              Live OSM + 1km Radius
+            </span>
+          </div>
+          <p class="text-[11px] text-slate-500 hidden sm:block">Drop up to 3 pins on map or search address &bull; Highlights Loading Zones &amp; calculates walking distance</p>
+        </div>
+      </div>
+
+      <!-- Address Search Bar (Geelong-biased Photon / Nominatim) -->
+      <div class="relative flex-1 min-w-[230px] max-w-md order-3 lg:order-2 w-full lg:w-auto">
+        <div class="relative flex items-center">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+          <input
+            id="address-search-input"
+            type="text"
+            placeholder="Search Geelong address or landmark (e.g. Little Malop St)..."
+            autocomplete="off"
+            class="w-full pl-9 pr-8 py-1.5 text-xs sm:text-sm bg-slate-100 hover:bg-slate-200/70 focus:bg-white border border-slate-200 focus:border-indigo-500 rounded-xl outline-none transition-all"
+          />
+          <button
+            id="clear-search-btn"
+            type="button"
+            title="Clear search"
+            class="hidden absolute right-2.5 text-slate-400 hover:text-slate-600 p-0.5 rounded-lg"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
+        <!-- Autocomplete Results Dropdown -->
+        <div
+          id="search-results-dropdown"
+          class="hidden absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden z-50 max-h-64 overflow-y-auto custom-scrollbar"
+        ></div>
+      </div>
+
+      <!-- Quick Action Buttons -->
+      <div class="flex items-center gap-1.5 order-2 lg:order-3">
+        <button
+          id="demo-pins-btn"
+          type="button"
+          class="px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors flex items-center gap-1.5"
+          title="Load 2 sample pins in Geelong CBD"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>
+          </svg>
+          <span>CBD Demo Pins</span>
+        </button>
+
+        <button
+          id="add-custom-lz-toggle"
+          type="button"
+          class="px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-300 transition-colors flex items-center gap-1"
+          title="Add a custom unmapped loading bay to local storage"
+        >
+          <span>+ Local Bay</span>
+        </button>
+
+        <button
+          id="clear-all-pins-btn"
+          type="button"
+          class="px-2.5 py-1.5 text-xs font-medium rounded-xl bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-600 border border-slate-200 transition-colors"
+        >
+          Clear Pins
+        </button>
+      </div>
+    </div>
+
+    <!-- ACTIVE PINS STRIP (1/3, 2/3, 3/3) -->
+    <div class="px-3 sm:px-5 py-2 bg-slate-50/90 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-2" id="active-pins-bar">
+        <!-- Populated dynamically via JS -->
+      </div>
+
+      <div class="flex items-center gap-3 text-xs">
+        <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium text-amber-900 bg-amber-100/80 px-2.5 py-1 rounded-lg border border-amber-200">
+          <input id="highlight-lz-toggle" type="checkbox" checked class="rounded text-amber-600 focus:ring-amber-500 accent-amber-600" />
+          <span>Highlight Loading Zones</span>
+        </label>
+        <span id="query-status-badge" class="inline-flex items-center gap-1.5 text-slate-500 font-medium">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span>Ready</span>
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <!-- TOAST / NOTIFICATION BANNER (Replaces alert()) -->
+  <div id="toast-banner" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2.5 max-w-md">
+    <span id="toast-message"></span>
+  </div>
+
+  <!-- ADD CUSTOM LOCAL LOADING ZONE MODAL -->
+  <div id="custom-lz-modal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-5">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center gap-2">
+          <span class="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center font-bold text-sm">LZ</span>
+          <h2 class="font-bold text-slate-900 text-base">Add Local Loading / Delivery Bay</h2>
+        </div>
+        <button id="close-custom-lz-modal" type="button" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+      <p class="text-xs text-slate-500 mb-3">
+        OSM kerbside loading bays in regional cities can be incomplete. Save a known Geelong loading zone locally so it always appears within your 1 km pin radius.
+      </p>
+      <form id="custom-lz-form" class="space-y-3 text-xs sm:text-sm">
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Bay Location / Street Name *</label>
+          <input id="custom-lz-name" type="text" required placeholder="e.g. Little Malop St Loading Bay (West of Moorabool)" class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:border-amber-500 outline-none" />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Latitude *</label>
+            <input id="custom-lz-lat" type="number" step="any" required placeholder="-38.1486" class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:border-amber-500 outline-none" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Longitude *</label>
+            <input id="custom-lz-lng" type="number" step="any" required placeholder="144.3595" class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:border-amber-500 outline-none" />
+          </div>
+        </div>
+        <div class="flex items-center justify-between">
+          <button type="button" id="use-map-center-btn" class="text-xs font-semibold text-indigo-600 hover:text-indigo-800 underline">
+            Use current map center coordinates
+          </button>
+          <span class="text-[11px] text-slate-400">Saved in browser storage</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Time Limit</label>
+            <input id="custom-lz-maxstay" type="text" value="30 mins" class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:border-amber-500 outline-none" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Notes / Hours</label>
+            <input id="custom-lz-notes" type="text" placeholder="Mon-Fri 7:30am-6pm" class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:border-amber-500 outline-none" />
+          </div>
+        </div>
+        <div class="pt-2 flex justify-end gap-2">
+          <button type="button" id="cancel-custom-lz-btn" class="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-medium text-xs">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold text-xs shadow-sm">Save Loading Bay</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MAIN WORKSPACE: LEFT SIDEBAR + INTERACTIVE MAP -->
+  <main class="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
+
+    <!-- LEFT / BOTTOM SIDEBAR: RESULTS & FILTERS -->
+    <aside class="w-full lg:w-[420px] xl:w-[450px] h-[46%] lg:h-full bg-white border-t lg:border-t-0 lg:border-r border-slate-200 flex flex-col z-20 order-2 lg:order-1 shrink-0">
+
+      <!-- Summary Counters & Filter Controls -->
+      <div class="p-3 sm:p-3.5 border-b border-slate-200 bg-white space-y-2.5 shrink-0">
+        <!-- Counters Row -->
+        <div class="grid grid-cols-3 gap-2">
+          <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-2 text-center">
+            <div id="stat-total" class="text-base sm:text-lg font-extrabold text-slate-800">0</div>
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Spots in 1km</div>
+          </div>
+          <div class="bg-amber-50 border border-amber-300 rounded-xl p-2 text-center">
+            <div id="stat-loading" class="text-base sm:text-lg font-extrabold text-amber-700">0</div>
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-amber-800">Loading Zones</div>
+          </div>
+          <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2 text-center">
+            <div id="stat-free" class="text-base sm:text-lg font-extrabold text-emerald-700">0</div>
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-emerald-800">Free Parking</div>
+          </div>
+        </div>
+
+        <!-- Category Filter Pills -->
+        <div class="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar" id="category-filters">
+          <button data-filter="all" class="filter-pill active px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-900 text-white shrink-0 transition-colors">
+            All Spots
+          </button>
+          <button data-filter="loading" class="filter-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-100 text-amber-900 hover:bg-amber-200 border border-amber-300 shrink-0 transition-colors">
+            Loading Zones
+          </button>
+          <button data-filter="free" class="filter-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 shrink-0 transition-colors">
+            Free Parking
+          </button>
+          <button data-filter="accessible" class="filter-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 shrink-0 transition-colors">
+            Accessible
+          </button>
+          <button data-filter="carpark" class="filter-pill px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 shrink-0 transition-colors">
+            Off-Street Lots
+          </button>
+        </div>
+
+        <!-- Sort & Pin Filter Bar -->
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-1.5">
+            <span class="text-slate-500 font-medium">Sort:</span>
+            <select id="sort-select" class="bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500">
+              <option value="loading-first">Loading Zones First, Then Nearest</option>
+              <option value="nearest">Nearest Walking Distance</option>
+              <option value="free-first">Free Parking First</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="text-slate-500 font-medium">Pin:</span>
+            <select id="pin-filter-select" class="bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500">
+              <option value="all">All Pins</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scrollable Results List -->
+      <div id="results-list" class="flex-1 overflow-y-auto p-3 space-y-2.5 custom-scrollbar bg-slate-50/60">
+        <!-- Populated dynamically -->
+      </div>
+    </aside>
+
+    <!-- RIGHT / TOP MAP CONTAINER -->
+    <section class="flex-1 h-[54%] lg:h-full relative order-1 lg:order-2">
+      <div id="map" class="w-full h-full z-10"></div>
+
+      <!-- Floating Map Instruction & Legend Overlay -->
+      <div class="absolute top-3 right-3 z-20 bg-white/95 backdrop-blur-xs border border-slate-200 rounded-xl shadow-md p-2.5 text-xs max-w-[230px] pointer-events-auto">
+        <div class="font-bold text-slate-800 mb-1.5 flex items-center justify-between">
+          <span>Map Legend (1km Radius)</span>
+          <button id="toggle-legend-btn" type="button" class="text-[10px] text-indigo-600 font-semibold hover:underline">Hide</button>
+        </div>
+        <div id="legend-body" class="space-y-1.5 text-[11px] text-slate-600">
+          <div class="flex items-center gap-2">
+            <span class="w-4 h-4 rounded-md bg-amber-500 text-white flex items-center justify-center font-bold text-[9px] shadow-xs ring-2 ring-amber-300">LZ</span>
+            <span class="font-semibold text-amber-900">Loading / Delivery Zone</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="w-3.5 h-3.5 rounded-full bg-blue-600 border-2 border-white shadow-xs"></span>
+            <span>Accessible / Disabled Bay</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="w-3.5 h-3.5 rounded-full bg-emerald-600 border-2 border-white shadow-xs"></span>
+            <span>Free Parking (OSM fee=no)</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="w-3.5 h-3.5 rounded-full bg-violet-600 border-2 border-white shadow-xs"></span>
+            <span>Paid / Multi-Storey Parking</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="w-3.5 h-3.5 rounded-full bg-slate-600 border-2 border-white shadow-xs"></span>
+            <span>General / Check Signage</span>
+          </div>
+          <div class="pt-1 border-t border-slate-100 text-[10px] text-slate-400">
+            Click anywhere on map to drop a destination pin (max 3). Drag pins to update.
+          </div>
+        </div>
+      </div>
+
+      <!-- Active Walking Route Floating Pill -->
+      <div id="active-route-banner" class="hidden absolute bottom-4 left-3 right-3 sm:left-auto sm:right-4 sm:w-96 z-20 bg-slate-900/95 text-white rounded-2xl shadow-xl p-3 border border-slate-700">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <div class="text-[10px] uppercase tracking-wider font-bold text-amber-400">Selected Walking Route</div>
+            <div id="route-banner-title" class="font-bold text-sm leading-snug mt-0.5">Loading Bay</div>
+            <div id="route-banner-meta" class="text-xs text-slate-300 mt-1">3 min walk (240 m) to Pin #1</div>
+          </div>
+          <button id="clear-route-btn" type="button" class="text-slate-400 hover:text-white p-1 rounded-lg bg-slate-800">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    /**
+     * ============================================================================
+     * GEELONG CBD PARKING & LOADING ZONE FINDER (OPENSTREETMAP + OSRM)
+     * ============================================================================
+     * Architecture:
+     * 1. State Management: Tracks up to 3 destination pins (1km radius each),
+     *    deduplicated OSM parking features, local custom loading bays, active filters,
+     *    and calculated OSRM pedestrian walking routes.
+     * 2. Overpass API Pipeline: Queries live OSM features within 1000m of each pin,
+     *    normalizes inconsistent OSM tags into clean categories, and prominently
+     *    flags Loading / Delivery zones.
+     * 3. Pedestrian Routing: Computes straight-line distance to nearest pin, then
+     *    fetches real footpath distance/duration/geometry via OSRM foot routing.
+     */
+
+    // Geelong CBD Default Center (Little Malop St / Moorabool St precinct)
+    const GEELONG_CBD_CENTER = { lat: -38.1485, lng: 144.3600 };
+    const SEARCH_RADIUS_METERS = 1000;
+    const MAX_PINS = 3;
+    const LOCAL_STORAGE_KEY = 'geelong_cbd_custom_loading_zones_v1';
+
+    // Distinct Pin Themes for Pin #1, Pin #2, Pin #3
+    const PIN_THEMES = [
+      { id: 1, label: 'Pin #1', hex: '#4f46e5', bgClass: 'bg-indigo-600', lightBg: 'bg-indigo-50', textClass: 'text-indigo-700', borderClass: 'border-indigo-300' },
+      { id: 2, label: 'Pin #2', hex: '#059669', bgClass: 'bg-emerald-600', lightBg: 'bg-emerald-50', textClass: 'text-emerald-700', borderClass: 'border-emerald-300' },
+      { id: 3, label: 'Pin #3', hex: '#e11d48', bgClass: 'bg-rose-600', lightBg: 'bg-rose-50', textClass: 'text-rose-700', borderClass: 'border-rose-300' },
+    ];
+
+    // Pre-seeded curated Geelong CBD Loading Zones (optional helper / local baseline)
+    const DEFAULT_LOCAL_BAYS = [
+      {
+        id: 'local-lz-little-malop',
+        name: 'Little Malop St Central Loading Zone (Custom Local)',
+        category: 'loading',
+        lat: -38.14855,
+        lng: 144.35945,
+        fee: 'Free (Loading Only)',
+        maxStay: '30 mins',
+        access: 'delivery',
+        capacity: '2 bays',
+        isLocalCustom: true,
+        rawTags: { source: 'Local Geelong CBD Preset', restriction: 'loading_only', maxstay: '30 minutes', hours: 'Mon-Fri 7:30am-6pm, Sat 7:30am-1pm' }
+      }
+    ];
+
+    // Application State
+    const state = {
+      pins: [], // Array of { uid, slotIndex (0..2), name, lat, lng, marker, circle }
+      parkingSpots: [], // Deduplicated normalized spots
+      localCustomBays: [],
+      selectedSpotId: null,
+      activeFilter: 'all', // 'all' | 'loading' | 'free' | 'accessible' | 'carpark'
+      sortBy: 'loading-first', // 'loading-first' | 'nearest' | 'free-first'
+      pinFilter: 'all', // 'all' or pin uid
+      highlightLoading: true,
+      isLoading: false,
+      routeCache: new Map(), // key: `${spotId}_${pinUid}` -> { distanceMeters, durationSec, geometry }
+      expandedRawTags: new Set(),
+    };
+
+    // Map & Layer References
+    let map;
+    let parkingMarkersLayer;
+    let routeLayer;
+    const spotMarkersMap = new Map();
+
+    // ============================================================================
+    // 1. INITIALIZATION
+    // ============================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      loadLocalCustomBays();
+      initMap();
+      bindUIEvents();
+
+      // Start with 1 initial pin right in the heart of Geelong CBD so data loads immediately
+      addPin(GEELONG_CBD_CENTER.lat, GEELONG_CBD_CENTER.lng, 'Little Malop & Moorabool St (CBD)');
+    });
+
+    function initMap() {
+      map = L.map('map', {
+        center: [GEELONG_CBD_CENTER.lat, GEELONG_CBD_CENTER.lng],
+        zoom: 15,
+        zoomControl: false,
+      });
+
+      L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+      // Clean CartoDB Positron basemap so amber Loading Zones & colored pins stand out clearly
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; CARTO',
+        subdomains: 'abcd',
+        maxZoom: 20,
+      }).addTo(map);
+
+      parkingMarkersLayer = L.layerGroup().addTo(map);
+      routeLayer = L.layerGroup().addTo(map);
+
+      // Map Click -> Drop a new destination pin (up to 3)
+      map.on('click', (e) => {
+        if (state.pins.length >= MAX_PINS) {
+          showToast('Maximum 3 pins reached. Remove or drag an existing pin to adjust.');
+          return;
+        }
+        const lat = Number(e.latlng.lat.toFixed(6));
+        const lng = Number(e.latlng.lng.toFixed(6));
+        addPin(lat, lng, `Dropped Pin (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+        reverseGeocodePinName(lat, lng);
+      });
+    }
+
+    // ============================================================================
+    // 2. PIN MANAGEMENT (UP TO 3 PINS WITH 1KM RADIUS CIRCLES)
+    // ============================================================================
+    function getNextAvailableSlot() {
+      const usedSlots = new Set(state.pins.map((p) => p.slotIndex));
+      for (let i = 0; i < MAX_PINS; i++) {
+        if (!usedSlots.has(i)) return i;
+      }
+      return -1;
+    }
+
+    function addPin(lat, lng, name = 'Target Location') {
+      if (state.pins.length >= MAX_PINS) {
+        showToast('You already have 3 pins placed. Clear one first.');
+        return;
+      }
+
+      const slotIndex = getNextAvailableSlot();
+      const theme = PIN_THEMES[slotIndex];
+      const uid = `pin-${Date.now()}-${slotIndex}`;
+
+      // Create custom numbered pin marker
+      const pinIcon = L.divIcon({
+        className: 'custom-target-pin',
+        html: `
+          <div style="background:${theme.hex};" class="w-8 h-8 rounded-full border-2 border-white shadow-lg flex items-center justify-center text-white font-extrabold text-xs cursor-grab active:cursor-grabbing transform -translate-x-1/2 -translate-y-1/2">
+            #${theme.id}
+          </div>
+        `,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+      });
+
+      const marker = L.marker([lat, lng], {
+        icon: pinIcon,
+        draggable: true,
+        zIndexOffset: 1000,
+      }).addTo(map);
+
+      marker.bindTooltip(`${theme.label}: ${name}`, { direction: 'top', offset: [0, -14] });
+
+      // 1 km (1000m) Radius Circle
+      const circle = L.circle([lat, lng], {
+        radius: SEARCH_RADIUS_METERS,
+        color: theme.hex,
+        weight: 1.8,
+        opacity: 0.75,
+        fillColor: theme.hex,
+        fillOpacity: 0.06,
+        dashArray: '6, 6',
+        interactive: false,
+      }).addTo(map);
+
+      const pinObj = { uid, slotIndex, name, lat, lng, marker, circle };
+      state.pins.push(pinObj);
+
+      // Handle dragging pin to dynamically re-query 1km radius
+      marker.on('dragend', (ev) => {
+        const pos = ev.target.getLatLng();
+        pinObj.lat = Number(pos.lat.toFixed(6));
+        pinObj.lng = Number(pos.lng.toFixed(6));
+        pinObj.name = `Moved Pin (${pinObj.lat.toFixed(4)}, ${pinObj.lng.toFixed(4)})`;
+        circle.setLatLng([pinObj.lat, pinObj.lng]);
+        marker.setTooltipContent(`${theme.label}: ${pinObj.name}`);
+        clearActiveRoute();
+        renderPinsBar();
+        refreshAllParkingData();
+        reverseGeocodePinName(pinObj.lat, pinObj.lng, pinObj.uid);
+      });
+
+      renderPinsBar();
+      fitMapToPins();
+      refreshAllParkingData();
+    }
+
+    function removePin(uid) {
+      const idx = state.pins.findIndex((p) => p.uid === uid);
+      if (idx === -1) return;
+
+      const [removed] = state.pins.splice(idx, 1);
+      map.removeLayer(removed.marker);
+      map.removeLayer(removed.circle);
+
+      if (state.pinFilter === uid) {
+        state.pinFilter = 'all';
+      }
+      clearActiveRoute();
+      renderPinsBar();
+      refreshAllParkingData();
+    }
+
+    function clearAllPins() {
+      state.pins.forEach((p) => {
+        map.removeLayer(p.marker);
+        map.removeLayer(p.circle);
+      });
+      state.pins = [];
+      state.parkingSpots = [];
+      state.pinFilter = 'all';
+      clearActiveRoute();
+      parkingMarkersLayer.clearLayers();
+      spotMarkersMap.clear();
+      renderPinsBar();
+      renderResultsList();
+      updateStats();
+    }
+
+    function fitMapToPins() {
+      if (state.pins.length === 0) return;
+      if (state.pins.length === 1) {
+        map.setView([state.pins[0].lat, state.pins[0].lng], 15);
+      } else {
+        const group = L.featureGroup(state.pins.map((p) => p.circle));
+        map.fitBounds(group.getBounds(), { padding: [24, 24] });
+      }
+    }
+
+    async function reverseGeocodePinName(lat, lng, specificUid = null) {
+      try {
+        const res = await fetch(`https://photon.komoot.io/reverse?lon=${lng}&lat=${lat}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const props = data?.features?.[0]?.properties;
+        if (!props) return;
+
+        const shortName = [props.name, props.street, props.suburb || props.city]
+          .filter(Boolean)
+          .slice(0, 2)
+          .join(', ');
+
+        if (!shortName) return;
+
+        const targetPin = specificUid
+          ? state.pins.find((p) => p.uid === specificUid)
+          : state.pins[state.pins.length - 1];
+
+        if (targetPin) {
+          targetPin.name = shortName;
+          const theme = PIN_THEMES[targetPin.slotIndex];
+          targetPin.marker.setTooltipContent(`${theme.label}: ${shortName}`);
+          renderPinsBar();
+        }
+      } catch (_) {
+        // Silently keep coordinate label on reverse geocode failure
+      }
+    }
+
+    function renderPinsBar() {
+      const container = document.getElementById('active-pins-bar');
+      const pinSelect = document.getElementById('pin-filter-select');
+
+      // Update Pin Filter Dropdown
+      const currentPinFilter = state.pinFilter;
+      pinSelect.innerHTML = `<option value="all">All Pins (${state.pins.length})</option>`;
+      state.pins
+        .sort((a, b) => a.slotIndex - b.slotIndex)
+        .forEach((p) => {
+          const theme = PIN_THEMES[p.slotIndex];
+          const opt = document.createElement('option');
+          opt.value = p.uid;
+          opt.textContent = `${theme.label}: ${p.name.slice(0, 22)}`;
+          pinSelect.appendChild(opt);
+        });
+      pinSelect.value = state.pins.some((p) => p.uid === currentPinFilter) ? currentPinFilter : 'all';
+
+      if (state.pins.length === 0) {
+        container.innerHTML = `
+          <div class="text-xs text-slate-500 flex items-center gap-1.5 py-0.5">
+            <span class="inline-block w-2 h-2 rounded-full bg-amber-500 animate-ping"></span>
+            <span>No active pins. <strong>Click anywhere on the map</strong> or search an address to drop Pin #1 (1km radius).</span>
+          </div>
+        `;
+        return;
+      }
+
+      const sortedPins = [...state.pins].sort((a, b) => a.slotIndex - b.slotIndex);
+      container.innerHTML = sortedPins
+        .map((p) => {
+          const theme = PIN_THEMES[p.slotIndex];
+          return `
+            <div class="inline-flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-xl border ${theme.borderClass} ${theme.lightBg} text-xs shadow-2xs">
+              <span class="w-5 h-5 rounded-lg ${theme.bgClass} text-white font-bold text-[10px] flex items-center justify-center shrink-0">
+                #${theme.id}
+              </span>
+              <span class="font-semibold ${theme.textClass} max-w-[155px] sm:max-w-[200px] truncate" title="${escapeHtml(p.name)}">
+                ${escapeHtml(p.name)}
+              </span>
+              <button
+                type="button"
+                onclick="removePin('${p.uid}')"
+                class="ml-0.5 text-slate-400 hover:text-rose-600 p-0.5 rounded-md transition-colors"
+                title="Remove ${theme.label}"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+                </svg>
+              </button>
+            </div>
+          `;
+        })
+        .join('');
+
+      if (state.pins.length < MAX_PINS) {
+        container.innerHTML += `
+          <span class="text-[11px] text-slate-400 font-medium">
+            (${state.pins.length}/${MAX_PINS} pins &bull; click map to add)
+          </span>
+        `;
+      }
+    }
+
+    // ============================================================================
+    // 3. OPENSTREETMAP OVERPASS API QUERY & NORMALIZATION
+    // ============================================================================
+    function buildOverpassQueryForPins(pins) {
+      // Combine (around:1000, lat, lng) blocks for all active pins into one clean Overpass query
+      const blocks = pins
+        .map((p) => {
+          const around = `(around:${SEARCH_RADIUS_METERS},${p.lat},${p.lng})`;
+          return `
+            nwr["amenity"="parking"]${around};
+            nwr["amenity"="parking_space"]${around};
+            nwr["amenity"="loading_dock"]${around};
+            way["parking:lane:both"~"loading"]${around};
+            way["parking:lane:left"~"loading"]${around};
+            way["parking:lane:right"~"loading"]${around};
+            way["parking:both:restriction"="loading_only"]${around};
+            way["parking:left:restriction"="loading_only"]${around};
+            way["parking:right:restriction"="loading_only"]${around};
+            way["parking:both"]${around};
+            way["parking:left"]${around};
+            way["parking:right"]${around};
+            way["highway"="service"]["access"="delivery"]${around};
+          `;
+        })
+        .join('\n');
+
+      return `[out:json][timeout:25];(\n${blocks}\n);out center tags;`;
+    }
+
+    async function fetchOverpassWithFallback(query) {
+      const endpoints = [
+        'https://overpass-api.de/api/interpreter',
+        'https://overpass.kumi.systems/api/interpreter',
+      ];
+
+      let lastError = null;
+      for (const url of endpoints) {
+        try {
+          const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            body: 'data=' + encodeURIComponent(query),
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return await response.json();
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      throw lastError || new Error('All Overpass endpoints failed');
+    }
+
+    function normalizeOsmElement(el) {
+      const tags = el.tags || {};
+      const lat = el.lat ?? el.center?.lat;
+      const lng = el.lon ?? el.center?.lon;
+      if (typeof lat !== 'number' || typeof lng !== 'number') return null;
+
+      // Exclude strictly private / no-public-access bays unless they are delivery/loading
+      const isLoadingTag =
+        tags.amenity === 'loading_dock' ||
+        tags.parking_space === 'delivery' ||
+        tags.access === 'delivery' ||
+        Object.entries(tags).some(
+          ([k, v]) => k.startsWith('parking:') && typeof v === 'string' && v.toLowerCase().includes('loading')
+        );
+
+      if (!isLoadingTag && (tags.access === 'private' || tags.access === 'no')) {
+        return null;
+      }
+
+      // Classify category
+      let category = 'general';
+      if (isLoadingTag) {
+        category = 'loading';
+      } else if (tags.parking_space === 'disabled' || tags['capacity:disabled']) {
+        category = 'accessible';
+      } else if (tags.fee === 'no') {
+        category = 'free';
+      } else if (tags.fee === 'yes' || tags.parking === 'multi-storey') {
+        category = 'paid';
+      } else if (tags.amenity === 'parking') {
+        category = 'carpark';
+      }
+
+      // Determine friendly title
+      let defaultTitle = 'Public Parking Bay';
+      if (category === 'loading') {
+        defaultTitle = tags.highway === 'service' ? 'Delivery / Service Lane' : 'Loading / Delivery Zone';
+      } else if (category === 'accessible') {
+        defaultTitle = 'Accessible (Disabled) Parking Bay';
+      } else if (tags.parking === 'multi-storey') {
+        defaultTitle = 'Multi-Storey Car Park';
+      } else if (tags.amenity === 'parking') {
+        defaultTitle = 'Off-Street Car Park';
+      } else if (tags.name) {
+        defaultTitle = `Kerbside Parking (${tags.name})`;
+      }
+
+      const name = tags.name || tags.operator || defaultTitle;
+
+      // Fee text
+      let feeText = 'Check Signage';
+      if (category === 'loading') feeText = 'Loading Vehicles Only';
+      else if (tags.fee === 'no') feeText = 'Free';
+      else if (tags.fee === 'yes') feeText = tags.charge ? `Paid (${tags.charge})` : 'Paid / Metered';
+
+      // Max stay text
+      const maxStay =
+        tags.maxstay ||
+        tags['parking:both:maxstay'] ||
+        tags['parking:left:maxstay'] ||
+        tags['parking:right:maxstay'] ||
+        (category === 'loading' ? '15–30 mins (Check Sign)' : 'Unspecified');
+
+      return {
+        id: `${el.type}-${el.id}`,
+        name,
+        category,
+        lat,
+        lng,
+        fee: feeText,
+        maxStay,
+        access: tags.access || 'public',
+        capacity: tags.capacity || tags['capacity:disabled'] || null,
+        structureType: tags.parking || (el.type === 'way' && tags.highway ? 'kerbside' : 'surface'),
+        isLocalCustom: false,
+        rawTags: tags,
+      };
+    }
+
+    async function refreshAllParkingData() {
+      if (state.pins.length === 0) {
+        renderResultsList();
+        updateStats();
+        return;
+      }
+
+      setStatusLoading(true, 'Querying OpenStreetMap (Overpass API)...');
+
+      try {
+        const query = buildOverpassQueryForPins(state.pins);
+        const data = await fetchOverpassWithFallback(query);
+        const elements = data.elements || [];
+
+        // Deduplicate OSM records by type+id
+        const dedupMap = new Map();
+        for (const el of elements) {
+          const normalized = normalizeOsmElement(el);
+          if (normalized && !dedupMap.has(normalized.id)) {
+            dedupMap.set(normalized.id, normalized);
+          }
+        }
+
+        // Merge saved local custom loading zones that fall within 1km of any active pin
+        for (const localBay of state.localCustomBays) {
+          const withinAny = state.pins.some(
+            (p) => haversineMeters(p.lat, p.lng, localBay.lat, localBay.lng) <= SEARCH_RADIUS_METERS
+          );
+          if (withinAny) {
+            dedupMap.set(localBay.id, { ...localBay });
+          }
+        }
+
+        // Attach nearest pin metadata & straight-line distance to every spot
+        const spots = Array.from(dedupMap.values())
+          .map((spot) => attachNearestPinMetrics(spot))
+          .filter((spot) => spot.straightDistance <= SEARCH_RADIUS_METERS);
+
+        state.parkingSpots = spots;
+
+        // Render map markers & sidebar immediately with straight-line estimates
+        renderMapMarkers();
+        renderResultsList();
+        updateStats();
+
+        // Pre-fetch real OSRM walking distances for top priority spots (Loading Zones + 6 nearest)
+        await enrichTopCandidatesWithOsrm(spots);
+
+        setStatusLoading(false, `Loaded ${spots.length} spots`);
+      } catch (err) {
+        console.error('Overpass fetch error:', err);
+        setStatusLoading(false, 'OSM query error (retrying available)');
+        showToast('Could not reach Overpass API right now. Showing any cached/local bays.');
+      }
+    }
+
+    function attachNearestPinMetrics(spot) {
+      let bestPin = state.pins[0];
+      let minDist = Infinity;
+
+      for (const pin of state.pins) {
+        const d = haversineMeters(pin.lat, pin.lng, spot.lat, spot.lng);
+        if (d < minDist) {
+          minDist = d;
+          bestPin = pin;
+        }
+      }
+
+      // Check if we already have an OSRM route cached for this spot + nearest pin
+      const cacheKey = `${spot.id}_${bestPin.uid}`;
+      const cachedRoute = state.routeCache.get(cacheKey);
+
+      return {
+        ...spot,
+        nearestPinUid: bestPin.uid,
+        nearestPinSlot: bestPin.slotIndex,
+        nearestPinName: bestPin.name,
+        straightDistance: Math.round(minDist),
+        walkDistance: cachedRoute ? cachedRoute.distanceMeters : Math.round(minDist * 1.24),
+        walkDurationSec: cachedRoute ? cachedRoute.durationSec : Math.round((minDist * 1.24) / 1.33),
+        isExactOsrm: Boolean(cachedRoute),
+      };
+    }
+
+    // ============================================================================
+    // 4. OSRM PEDESTRIAN WALKING DISTANCE & ROUTE GEOMETRY
+    // ============================================================================
+    async function fetchOsrmFootRoute(fromLat, fromLng, toLat, toLng) {
+      // Public FOSSGIS OSRM pedestrian routing server
+      const url = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`OSRM HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data.routes || !data.routes.length) throw new Error('No route found');
+
+      const route = data.routes[0];
+      return {
+        distanceMeters: Math.round(route.distance),
+        durationSec: Math.round(route.duration),
+        geometry: route.geometry,
+      };
+    }
+
+    async function enrichTopCandidatesWithOsrm(spots) {
+      if (!spots.length || !state.pins.length) return;
+
+      // Prioritize Loading Zones + top 6 closest general spots so we respect public OSRM rate limits
+      const loadingSpots = spots.filter((s) => s.category === 'loading').slice(0, 6);
+      const nearestOther = [...spots]
+        .filter((s) => s.category !== 'loading')
+        .sort((a, b) => a.straightDistance - b.straightDistance)
+        .slice(0, 6);
+
+      const candidates = [...loadingSpots, ...nearestOther];
+
+      for (const spot of candidates) {
+        const pin = state.pins.find((p) => p.uid === spot.nearestPinUid);
+        if (!pin) continue;
+        const cacheKey = `${spot.id}_${pin.uid}`;
+        if (state.routeCache.has(cacheKey)) continue;
+
+        try {
+          const routeData = await fetchOsrmFootRoute(spot.lat, spot.lng, pin.lat, pin.lng);
+          state.routeCache.set(cacheKey, routeData);
+
+          // Update spot in state
+          const target = state.parkingSpots.find((s) => s.id === spot.id);
+          if (target) {
+            target.walkDistance = routeData.distanceMeters;
+            target.walkDurationSec = routeData.durationSec;
+            target.isExactOsrm = true;
+          }
+        } catch (_) {
+          // Graceful fallback to estimated walk distance (straight * 1.24) already assigned
+        }
+      }
+
+      renderResultsList();
+    }
+
+    async function selectAndRouteSpot(spotId) {
+      const spot = state.parkingSpots.find((s) => s.id === spotId);
+      if (!spot) return;
+
+      state.selectedSpotId = spotId;
+
+      // Determine target pin (if pinFilter is active, route to that specific pin; otherwise nearest pin)
+      const targetPin =
+        state.pinFilter !== 'all'
+          ? state.pins.find((p) => p.uid === state.pinFilter) || state.pins.find((p) => p.uid === spot.nearestPinUid)
+          : state.pins.find((p) => p.uid === spot.nearestPinUid);
+
+      if (!targetPin) return;
+
+      const cacheKey = `${spot.id}_${targetPin.uid}`;
+      let routeData = state.routeCache.get(cacheKey);
+
+      if (!routeData) {
+        setStatusLoading(true, 'Calculating walking route...');
+        try {
+          routeData = await fetchOsrmFootRoute(spot.lat, spot.lng, targetPin.lat, targetPin.lng);
+          state.routeCache.set(cacheKey, routeData);
+        } catch (_) {
+          // Fallback straight dashed line if OSRM server is momentarily unreachable
+          const fallbackDist = Math.round(haversineMeters(spot.lat, spot.lng, targetPin.lat, targetPin.lng) * 1.24);
+          routeData = {
+            distanceMeters: fallbackDist,
+            durationSec: Math.round(fallbackDist / 1.33),
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [spot.lng, spot.lat],
+                [targetPin.lng, targetPin.lat],
+              ],
+            },
+          };
+        }
+        setStatusLoading(false, `Loaded ${state.parkingSpots.length} spots`);
+      }
+
+      // Draw route polyline on map
+      routeLayer.clearLayers();
+      const pinTheme = PIN_THEMES[targetPin.slotIndex];
+
+      const geoJsonLine = L.geoJSON(routeData.geometry, {
+        style: {
+          color: spot.category === 'loading' ? '#d97706' : pinTheme.hex,
+          weight: 5,
+          opacity: 0.9,
+          dashArray: '8, 8',
+        },
+      }).addTo(routeLayer);
+
+      // Update floating route banner
+      const mins = Math.max(1, Math.round(routeData.durationSec / 60));
+      const banner = document.getElementById('active-route-banner');
+      document.getElementById('route-banner-title').textContent = spot.name;
+      document.getElementById('route-banner-meta').innerHTML = `
+        <span class="font-bold text-white">${mins} min walk (${formatDistance(routeData.distanceMeters)})</span>
+        &rarr; ${pinTheme.label} (${escapeHtml(targetPin.name)})
+      `;
+      banner.classList.remove('hidden');
+
+      // Open marker popup & smoothly frame route
+      const marker = spotMarkersMap.get(spot.id);
+      if (marker) {
+        marker.openPopup();
+      }
+      map.fitBounds(geoJsonLine.getBounds(), { padding: [65, 65], maxZoom: 17 });
+
+      renderResultsList();
+    }
+
+    function clearActiveRoute() {
+      state.selectedSpotId = null;
+      routeLayer.clearLayers();
+      document.getElementById('active-route-banner').classList.add('hidden');
+      renderResultsList();
+    }
+
+    // ============================================================================
+    // 5. MAP MARKERS & SIDEBAR RENDERING
+    // ============================================================================
+    function getFilteredAndSortedSpots() {
+      let list = [...state.parkingSpots];
+
+      // Filter by specific Pin if chosen
+      if (state.pinFilter !== 'all') {
+        const chosenPin = state.pins.find((p) => p.uid === state.pinFilter);
+        if (chosenPin) {
+          list = list
+            .map((spot) => {
+              const dist = Math.round(haversineMeters(chosenPin.lat, chosenPin.lng, spot.lat, spot.lng));
+              if (dist > SEARCH_RADIUS_METERS) return null;
+              const cacheKey = `${spot.id}_${chosenPin.uid}`;
+              const cached = state.routeCache.get(cacheKey);
+              return {
+                ...spot,
+                nearestPinUid: chosenPin.uid,
+                nearestPinSlot: chosenPin.slotIndex,
+                nearestPinName: chosenPin.name,
+                straightDistance: dist,
+                walkDistance: cached ? cached.distanceMeters : Math.round(dist * 1.24),
+                walkDurationSec: cached ? cached.durationSec : Math.round((dist * 1.24) / 1.33),
+                isExactOsrm: Boolean(cached),
+              };
+            })
+            .filter(Boolean);
+        }
+      }
+
+      // Filter by Category Pill
+      if (state.activeFilter === 'loading') {
+        list = list.filter((s) => s.category === 'loading');
+      } else if (state.activeFilter === 'free') {
+        list = list.filter((s) => s.category === 'free' || s.fee === 'Free');
+      } else if (state.activeFilter === 'accessible') {
+        list = list.filter((s) => s.category === 'accessible');
+      } else if (state.activeFilter === 'carpark') {
+        list = list.filter((s) => s.category === 'carpark' || s.category === 'paid' || s.category === 'free');
+      }
+
+      // Sort
+      list.sort((a, b) => {
+        if (state.sortBy === 'loading-first') {
+          if (a.category === 'loading' && b.category !== 'loading') return -1;
+          if (a.category !== 'loading' && b.category === 'loading') return 1;
+          return a.walkDistance - b.walkDistance;
+        }
+        if (state.sortBy === 'free-first') {
+          const aFree = a.category === 'free' || a.fee === 'Free';
+          const bFree = b.category === 'free' || b.fee === 'Free';
+          if (aFree && !bFree) return -1;
+          if (!aFree && bFree) return 1;
+          return a.walkDistance - b.walkDistance;
+        }
+        return a.walkDistance - b.walkDistance;
+      });
+
+      return list;
+    }
+
+    function renderMapMarkers() {
+      parkingMarkersLayer.clearLayers();
+      spotMarkersMap.clear();
+
+      const spots = getFilteredAndSortedSpots();
+
+      spots.forEach((spot) => {
+        const isLoading = spot.category === 'loading';
+        const highlight = isLoading && state.highlightLoading;
+
+        let markerHtml = '';
+        let zIndex = 200;
+
+        if (isLoading) {
+          zIndex = 800; // Always float Loading Zones above general parking
+          markerHtml = `
+            <div class="w-8 h-8 rounded-xl bg-amber-500 text-white border-2 border-white shadow-lg flex items-center justify-center font-extrabold text-[11px] transform -translate-x-1/2 -translate-y-1/2 ${highlight ? 'lz-marker-pulse ring-2 ring-amber-400' : ''}">
+              LZ
+            </div>
+          `;
+        } else if (spot.category === 'accessible') {
+          zIndex = 500;
+          markerHtml = `
+            <div class="w-6 h-6 rounded-full bg-blue-600 text-white border-2 border-white shadow-md flex items-center justify-center font-bold text-[10px] transform -translate-x-1/2 -translate-y-1/2">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <circle cx="12" cy="4" r="2"/><path d="M10 9h4l1 5h4"/><path d="M10 9v6a4 4 0 1 0 5.5 3.7"/>
+              </svg>
+            </div>
+          `;
+        } else if (spot.category === 'free') {
+          zIndex = 400;
+          markerHtml = `
+            <div class="w-6 h-6 rounded-full bg-emerald-600 text-white border-2 border-white shadow-md flex items-center justify-center font-bold text-[10px] transform -translate-x-1/2 -translate-y-1/2">
+              P
+            </div>
+          `;
+        } else if (spot.category === 'paid') {
+          zIndex = 300;
+          markerHtml = `
+            <div class="w-6 h-6 rounded-full bg-violet-600 text-white border-2 border-white shadow-md flex items-center justify-center font-bold text-[10px] transform -translate-x-1/2 -translate-y-1/2">
+              P$
+            </div>
+          `;
+        } else {
+          markerHtml = `
+            <div class="w-5 h-5 rounded-full bg-slate-600 text-white border-2 border-white shadow-sm flex items-center justify-center font-bold text-[9px] transform -translate-x-1/2 -translate-y-1/2">
+              P
+            </div>
+          `;
+        }
+
+        const icon = L.divIcon({
+          className: 'parking-spot-marker',
+          html: markerHtml,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        });
+
+        const marker = L.marker([spot.lat, spot.lng], { icon, zIndexOffset: zIndex });
+
+        // Build clean popup HTML
+        const pinTheme = PIN_THEMES[spot.nearestPinSlot] || PIN_THEMES[0];
+        const mins = Math.max(1, Math.round(spot.walkDurationSec / 60));
+        const gmapsNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${spot.lat},${spot.lng}&travelmode=driving`;
+
+        const popupHtml = `
+          <div class="p-3">
+            <div class="flex items-center gap-1.5 mb-1">
+              ${
+                isLoading
+                  ? '<span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase bg-amber-100 text-amber-800 border border-amber-300">Loading Zone</span>'
+                  : `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-slate-100 text-slate-700">${escapeHtml(spot.category)}</span>`
+              }
+              <span class="text-[11px] font-semibold ${pinTheme.textClass}">&bull; ${mins} min walk (${formatDistance(spot.walkDistance)})</span>
+            </div>
+            <div class="font-bold text-slate-900 text-sm leading-snug mb-1.5">${escapeHtml(spot.name)}</div>
+            <div class="text-xs text-slate-600 space-y-0.5 mb-2.5">
+              <div><strong>Fee:</strong> ${escapeHtml(spot.fee)}</div>
+              <div><strong>Max Stay:</strong> ${escapeHtml(spot.maxStay)}</div>
+              ${spot.capacity ? `<div><strong>Capacity:</strong> ${escapeHtml(String(spot.capacity))}</div>` : ''}
+            </div>
+            <a href="${gmapsNavUrl}" target="_blank" rel="noopener noreferrer" class="block w-full text-center py-1.5 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs transition-colors">
+              Drive to Bay (Google Maps) &rarr;
+            </a>
+          </div>
+        `;
+
+        marker.bindPopup(popupHtml);
+        marker.on('click', () => {
+          selectAndRouteSpot(spot.id);
+        });
+
+        marker.addTo(parkingMarkersLayer);
+        spotMarkersMap.set(spot.id, marker);
+      });
+    }
+
+    function renderResultsList() {
+      const container = document.getElementById('results-list');
+
+      if (state.pins.length === 0) {
+        container.innerHTML = `
+          <div class="bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center my-4">
+            <div class="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto mb-3">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>
+              </svg>
+            </div>
+            <h3 class="font-bold text-slate-800 text-sm mb-1">Drop a Pin in Geelong CBD</h3>
+            <p class="text-xs text-slate-500 mb-3">Click anywhere on the map or search an address above to find all parking and loading zones within 1 km.</p>
+            <button type="button" onclick="loadGeelongDemoPins()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs shadow-xs">
+              Load Geelong CBD Demo Pins
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      const spots = getFilteredAndSortedSpots();
+
+      if (spots.length === 0) {
+        container.innerHTML = `
+          <div class="bg-white border border-slate-200 rounded-2xl p-5 text-center my-3">
+            <p class="font-semibold text-slate-700 text-sm mb-1">No matching spots in this filter</p>
+            <p class="text-xs text-slate-500 mb-3">Try switching back to "All Spots" or add a local loading zone bay if you know an unmapped kerbside zone nearby.</p>
+            <button type="button" onclick="resetFilters()" class="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold">
+              Show All Spots
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = spots
+        .map((spot) => {
+          const isLoading = spot.category === 'loading';
+          const isSelected = state.selectedSpotId === spot.id;
+          const pinTheme = PIN_THEMES[spot.nearestPinSlot] || PIN_THEMES[0];
+          const walkMins = Math.max(1, Math.round(spot.walkDurationSec / 60));
+          const isRawOpen = state.expandedRawTags.has(spot.id);
+          const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${spot.lat},${spot.lng}&travelmode=driving`;
+
+          // Card border & background styling (strongly highlight Loading Zones)
+          let cardClasses = 'bg-white border-slate-200 hover:border-slate-300';
+          if (isLoading && state.highlightLoading) {
+            cardClasses = isSelected
+              ? 'bg-amber-50 border-amber-500 ring-2 ring-amber-400/50'
+              : 'bg-gradient-to-r from-amber-50/95 to-white border-amber-300 hover:border-amber-500';
+          } else if (isSelected) {
+            cardClasses = 'bg-indigo-50/40 border-indigo-500 ring-2 ring-indigo-400/40';
+          }
+
+          // Category Badge
+          let badgeHtml = '';
+          if (isLoading) {
+            badgeHtml = `
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wide bg-amber-500 text-white shadow-2xs">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>
+                </svg>
+                Loading Zone
+              </span>
+            `;
+          } else if (spot.category === 'accessible') {
+            badgeHtml = `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-blue-100 text-blue-800 border border-blue-200">Accessible</span>`;
+          } else if (spot.category === 'free') {
+            badgeHtml = `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">Free Parking</span>`;
+          } else if (spot.category === 'paid') {
+            badgeHtml = `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-violet-100 text-violet-800 border border-violet-200">Paid / Lot</span>`;
+          } else {
+            badgeHtml = `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-slate-100 text-slate-700 border border-slate-200">Parking</span>`;
+          }
+
+          return `
+            <article
+              onclick="selectAndRouteSpot('${spot.id}')"
+              class="rounded-2xl border p-3 transition-all cursor-pointer shadow-2xs ${cardClasses}"
+            >
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                    ${badgeHtml}
+                    ${
+                      spot.isLocalCustom
+                        ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-amber-300">Saved Local</span>'
+                        : '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-500">OSM</span>'
+                    }
+                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${pinTheme.lightBg} ${pinTheme.textClass}">
+                      Nearest: #${pinTheme.id}
+                    </span>
+                  </div>
+                  <h3 class="font-bold text-slate-900 text-xs sm:text-sm leading-snug truncate" title="${escapeHtml(spot.name)}">
+                    ${escapeHtml(spot.name)}
+                  </h3>
+                </div>
+
+                <!-- Walking Distance Pill -->
+                <div class="text-right shrink-0 bg-white/90 border border-slate-200/90 rounded-xl px-2.5 py-1">
+                  <div class="text-xs sm:text-sm font-extrabold text-slate-900">${walkMins} min</div>
+                  <div class="text-[10px] font-semibold text-slate-500">
+                    ${formatDistance(spot.walkDistance)} ${spot.isExactOsrm ? 'walk' : 'est.'}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Operational Details Row -->
+              <div class="mt-2 pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span><strong class="text-slate-700">Fee:</strong> ${escapeHtml(spot.fee)}</span>
+                  <span><strong class="text-slate-700">Limit:</strong> ${escapeHtml(spot.maxStay)}</span>
+                  ${spot.capacity ? `<span><strong class="text-slate-700">Bays:</strong> ${escapeHtml(String(spot.capacity))}</span>` : ''}
+                </div>
+
+                <div class="flex items-center gap-2" onclick="event.stopPropagation()">
+                  <button
+                    type="button"
+                    onclick="toggleRawTags('${spot.id}')"
+                    class="text-[10px] font-semibold text-slate-500 hover:text-slate-800 underline"
+                  >
+                    ${isRawOpen ? 'Hide Tags' : 'OSM Tags'}
+                  </button>
+                  <a
+                    href="${gmapsUrl}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 text-white font-semibold text-[10px] transition-colors"
+                  >
+                    Drive &rarr;
+                  </a>
+                  ${
+                    spot.isLocalCustom
+                      ? `<button type="button" onclick="deleteLocalCustomBay('${spot.id}')" class="text-rose-600 hover:text-rose-800 font-bold text-[10px]" title="Delete local bay">Delete</button>`
+                      : ''
+                  }
+                </div>
+              </div>
+
+              <!-- Collapsible Raw OSM Metadata Inspector -->
+              ${
+                isRawOpen
+                  ? `<pre class="mt-2 p-2 rounded-xl bg-slate-900 text-emerald-300 text-[10px] overflow-x-auto custom-scrollbar">${escapeHtml(
+                      JSON.stringify(spot.rawTags, null, 2)
+                    )}</pre>`
+                  : ''
+              }
+            </article>
+          `;
+        })
+        .join('');
+    }
+
+    function updateStats() {
+      const total = state.parkingSpots.length;
+      const loadingCount = state.parkingSpots.filter((s) => s.category === 'loading').length;
+      const freeCount = state.parkingSpots.filter((s) => s.category === 'free' || s.fee === 'Free').length;
+
+      document.getElementById('stat-total').textContent = total;
+      document.getElementById('stat-loading').textContent = loadingCount;
+      document.getElementById('stat-free').textContent = freeCount;
+    }
+
+    // ============================================================================
+    // 6. GEELONG ADDRESS AUTOCOMPLETE (PHOTON API RESTRICTED TO GEELONG BBOX)
+    // ============================================================================
+    let searchDebounceTimer = null;
+
+    function handleSearchInput(query) {
+      const dropdown = document.getElementById('search-results-dropdown');
+      const clearBtn = document.getElementById('clear-search-btn');
+
+      if (!query.trim()) {
+        dropdown.classList.add('hidden');
+        clearBtn.classList.add('hidden');
+        return;
+      }
+
+      clearBtn.classList.remove('hidden');
+      clearTimeout(searchDebounceTimer);
+
+      searchDebounceTimer = setTimeout(async () => {
+        try {
+          // Bias & restrict search around Greater Geelong (-38.25 to -38.05, 144.25 to 144.48)
+          const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&lat=-38.1485&lon=144.3600&bbox=144.25,-38.25,144.48,-38.05&limit=6`;
+          const res = await fetch(url);
+          if (!res.ok) return;
+          const data = await res.json();
+          const features = data.features || [];
+
+          if (!features.length) {
+            dropdown.innerHTML = `<div class="p-3 text-xs text-slate-500">No Geelong addresses found for "${escapeHtml(query)}"</div>`;
+            dropdown.classList.remove('hidden');
+            return;
+          }
+
+          dropdown.innerHTML = features
+            .map((f, index) => {
+              const p = f.properties || {};
+              const title = [p.name, p.housenumber && p.street ? `${p.housenumber} ${p.street}` : p.street]
+                .filter(Boolean)
+                .join(' — ') || 'Geelong Location';
+              const subtitle = [p.suburb || p.district || p.city, p.state, p.postcode].filter(Boolean).join(', ');
+              const [lng, lat] = f.geometry.coordinates;
+
+              return `
+                <button
+                  type="button"
+                  data-lat="${lat}"
+                  data-lng="${lng}"
+                  data-label="${escapeHtml(title)}"
+                  class="search-result-item w-full text-left px-3.5 py-2.5 hover:bg-indigo-50 border-b border-slate-100 last:border-none transition-colors flex items-start gap-2.5"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-indigo-600 mt-0.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>
+                  </svg>
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold text-slate-800 truncate">${escapeHtml(title)}</div>
+                    <div class="text-[11px] text-slate-500 truncate">${escapeHtml(subtitle || 'Greater Geelong, VIC')}</div>
+                  </div>
+                </button>
+              `;
+            })
+            .join('');
+
+          dropdown.classList.remove('hidden');
+
+          dropdown.querySelectorAll('.search-result-item').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const lat = parseFloat(btn.dataset.lat);
+              const lng = parseFloat(btn.dataset.lng);
+              const label = btn.dataset.label;
+              dropdown.classList.add('hidden');
+              document.getElementById('address-search-input').value = label;
+              addPin(lat, lng, label);
+            });
+          });
+        } catch (err) {
+          console.error('Address search error:', err);
+        }
+      }, 260);
+    }
+
+    // ============================================================================
+    // 7. LOCAL STORAGE CUSTOM LOADING BAYS
+    // ============================================================================
+    function loadLocalCustomBays() {
+      try {
+        const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+        if (raw) {
+          state.localCustomBays = JSON.parse(raw);
+        } else {
+          state.localCustomBays = [...DEFAULT_LOCAL_BAYS];
+          saveLocalCustomBays();
+        }
+      } catch (_) {
+        state.localCustomBays = [...DEFAULT_LOCAL_BAYS];
+      }
+    }
+
+    function saveLocalCustomBays() {
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state.localCustomBays));
+      } catch (_) {}
+    }
+
+    function deleteLocalCustomBay(id) {
+      state.localCustomBays = state.localCustomBays.filter((b) => b.id !== id);
+      saveLocalCustomBays();
+      showToast('Removed local loading zone bay.');
+      refreshAllParkingData();
+    }
+
+    // ============================================================================
+    // 8. UI EVENT LISTENERS & HELPERS
+    // ============================================================================
+    function bindUIEvents() {
+      // Search input
+      const searchInput = document.getElementById('address-search-input');
+      searchInput.addEventListener('input', (e) => handleSearchInput(e.target.value));
+
+      document.getElementById('clear-search-btn').addEventListener('click', () => {
+        searchInput.value = '';
+        document.getElementById('search-results-dropdown').classList.add('hidden');
+        document.getElementById('clear-search-btn').classList.add('hidden');
+      });
+
+      // Close search dropdown on outside click
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#address-search-input') && !e.target.closest('#search-results-dropdown')) {
+          document.getElementById('search-results-dropdown').classList.add('hidden');
+        }
+      });
+
+      // Demo Pins button
+      document.getElementById('demo-pins-btn').addEventListener('click', loadGeelongDemoPins);
+
+      // Clear All Pins button
+      document.getElementById('clear-all-pins-btn').addEventListener('click', clearAllPins);
+
+      // Highlight Loading Zones toggle
+      document.getElementById('highlight-lz-toggle').addEventListener('change', (e) => {
+        state.highlightLoading = e.target.checked;
+        renderMapMarkers();
+        renderResultsList();
+      });
+
+      // Category Filter Pills
+      document.querySelectorAll('.filter-pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.filter-pill').forEach((b) => {
+            b.classList.remove('bg-slate-900', 'text-white');
+            if (b.dataset.filter === 'loading') {
+              b.classList.add('bg-amber-100', 'text-amber-900');
+            } else {
+              b.classList.add('bg-slate-100', 'text-slate-700');
+            }
+          });
+
+          btn.classList.remove('bg-slate-100', 'text-slate-700', 'bg-amber-100', 'text-amber-900');
+          btn.classList.add('bg-slate-900', 'text-white');
+
+          state.activeFilter = btn.dataset.filter;
+          renderMapMarkers();
+          renderResultsList();
+        });
+      });
+
+      // Sort & Pin Filter Selects
+      document.getElementById('sort-select').addEventListener('change', (e) => {
+        state.sortBy = e.target.value;
+        renderResultsList();
+      });
+
+      document.getElementById('pin-filter-select').addEventListener('change', (e) => {
+        state.pinFilter = e.target.value;
+        renderMapMarkers();
+        renderResultsList();
+      });
+
+      // Clear Route Banner Button
+      document.getElementById('clear-route-btn').addEventListener('click', clearActiveRoute);
+
+      // Legend Hide/Show
+      document.getElementById('toggle-legend-btn').addEventListener('click', (e) => {
+        const body = document.getElementById('legend-body');
+        const isHidden = body.classList.toggle('hidden');
+        e.target.textContent = isHidden ? 'Show' : 'Hide';
+      });
+
+      // Custom Local Loading Zone Modal
+      const modal = document.getElementById('custom-lz-modal');
+      document.getElementById('add-custom-lz-toggle').addEventListener('click', () => {
+        const center = map.getCenter();
+        document.getElementById('custom-lz-lat').value = center.lat.toFixed(6);
+        document.getElementById('custom-lz-lng').value = center.lng.toFixed(6);
+        modal.classList.remove('hidden');
+      });
+
+      document.getElementById('close-custom-lz-modal').addEventListener('click', () => modal.classList.add('hidden'));
+      document.getElementById('cancel-custom-lz-btn').addEventListener('click', () => modal.classList.add('hidden'));
+
+      document.getElementById('use-map-center-btn').addEventListener('click', () => {
+        const center = map.getCenter();
+        document.getElementById('custom-lz-lat').value = center.lat.toFixed(6);
+        document.getElementById('custom-lz-lng').value = center.lng.toFixed(6);
+      });
+
+      document.getElementById('custom-lz-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = document.getElementById('custom-lz-name').value.trim();
+        const lat = parseFloat(document.getElementById('custom-lz-lat').value);
+        const lng = parseFloat(document.getElementById('custom-lz-lng').value);
+        const maxStay = document.getElementById('custom-lz-maxstay').value.trim() || '30 mins';
+        const notes = document.getElementById('custom-lz-notes').value.trim() || 'Commercial / Delivery Vehicles';
+
+        if (!name || isNaN(lat) || isNaN(lng)) return;
+
+        const newBay = {
+          id: `local-lz-${Date.now()}`,
+          name,
+          category: 'loading',
+          lat,
+          lng,
+          fee: 'Free (Loading Only)',
+          maxStay,
+          access: 'delivery',
+          capacity: null,
+          isLocalCustom: true,
+          rawTags: { source: 'User Saved Local Bay', restriction: 'loading_only', maxstay: maxStay, notes },
+        };
+
+        state.localCustomBays.push(newBay);
+        saveLocalCustomBays();
+        modal.classList.add('hidden');
+        document.getElementById('custom-lz-form').reset();
+        showToast(`Saved local loading zone: ${name}`);
+        refreshAllParkingData();
+      });
+    }
+
+    function loadGeelongDemoPins() {
+      clearAllPins();
+      addPin(-38.1485, 144.3600, 'Little Malop & Moorabool St');
+      addPin(-38.1449, 144.3551, 'Geelong Railway Station');
+      showToast('Loaded 2 Geelong CBD demo pins (1 km radius each).');
+    }
+
+    function resetFilters() {
+      state.activeFilter = 'all';
+      state.pinFilter = 'all';
+      document.getElementById('pin-filter-select').value = 'all';
+      document.querySelectorAll('.filter-pill').forEach((b) => {
+        b.classList.remove('bg-slate-900', 'text-white');
+        if (b.dataset.filter === 'all') {
+          b.classList.add('bg-slate-900', 'text-white');
+        } else if (b.dataset.filter === 'loading') {
+          b.classList.add('bg-amber-100', 'text-amber-900');
+        } else {
+          b.classList.add('bg-slate-100', 'text-slate-700');
+        }
+      });
+      renderMapMarkers();
+      renderResultsList();
+    }
+
+    function toggleRawTags(spotId) {
+      if (state.expandedRawTags.has(spotId)) {
+        state.expandedRawTags.delete(spotId);
+      } else {
+        state.expandedRawTags.add(spotId);
+      }
+      renderResultsList();
+    }
+
+    function setStatusLoading(loading, text) {
+      state.isLoading = loading;
+      const badge = document.getElementById('query-status-badge');
+      badge.innerHTML = loading
+        ? `<span class="w-2.5 h-2.5 rounded-full border-2 border-indigo-600 border-t-transparent animate-spin"></span><span class="text-indigo-700">${escapeHtml(text)}</span>`
+        : `<span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>${escapeHtml(text)}</span>`;
+    }
+
+    let toastTimeout = null;
+    function showToast(msg) {
+      const banner = document.getElementById('toast-banner');
+      document.getElementById('toast-message').textContent = msg;
+      banner.classList.remove('hidden');
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => banner.classList.add('hidden'), 3600);
+    }
+
+    // Haversine straight-line distance in meters
+    function haversineMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const toRad = (deg) => (deg * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function formatDistance(meters) {
+      if (meters < 1000) return `${meters} m`;
+      return `${(meters / 1000).toFixed(2)} km`;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+  </script>
+</body>
+</html>
